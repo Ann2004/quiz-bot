@@ -1,3 +1,4 @@
+import enum
 import logging
 import os
 import random
@@ -5,7 +6,14 @@ import re
 
 from dotenv import load_dotenv
 from telegram import Update, ReplyKeyboardMarkup
-from telegram.ext import Application, CommandHandler, MessageHandler, filters, ContextTypes
+from telegram.ext import (
+    Application,
+    CommandHandler,
+    ConversationHandler,
+    MessageHandler,
+    filters,
+    ContextTypes,
+)
 import redis.asyncio as redis
 
 from quiz_bot.quiz_loader import load_quiz
@@ -19,6 +27,10 @@ MAIN_KEYBOARD = ReplyKeyboardMarkup(
 )
 
 
+class QuizState(enum.Enum):
+    ANSWERING = enum.auto()
+
+
 def normalize(text: str) -> str:
     text = re.sub(r"\([^)]*\)", " ", text)
     text = text.split(".", 1)[0]
@@ -26,49 +38,42 @@ def normalize(text: str) -> str:
     return " ".join(text.split())
 
 
-async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> QuizState:
     user = update.effective_user
     await update.message.reply_text(f"Привет, {user.first_name}! Я бот для викторин.", reply_markup=MAIN_KEYBOARD)
 
 
-async def new_question(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+async def handle_new_question_request(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     quiz = context.application.bot_data["quiz"]
     redis_client = context.application.bot_data["redis"]
     
     question = random.choice(list(quiz))
-    context.user_data["current_question"] = question
     context.user_data["current_answer"] = quiz[question]
 
     await redis_client.set(f"user:{update.effective_user.id}:question", question)
 
     await update.message.reply_text(question, reply_markup=MAIN_KEYBOARD)
+    return QuizState.ANSWERING
 
 
-async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    text = update.message.text
-
-    if text == "Новый вопрос":
-        await new_question(update, context)
-        return
-
-    correct_answer = context.user_data.get("current_answer")
-    if correct_answer is None:
-        await update.message.reply_text("Сначала нажми «Новый вопрос».", reply_markup=MAIN_KEYBOARD)
-        return
-
+async def handle_solution_attempt(update: Update, context: ContextTypes.DEFAULT_TYPE) -> QuizState:
+    correct_answer = context.user_data["current_answer"]
     normalized_correct_answer = normalize(correct_answer)
-    if normalize(text) == normalized_correct_answer:
+
+    if normalize(update.message.text) == normalized_correct_answer:
         context.user_data.pop("current_answer", None)
         await update.message.reply_text(
             "Правильно! Поздравляю! Для следующего вопроса нажми «Новый вопрос».",
             reply_markup=MAIN_KEYBOARD,
         )
-    else:
-        await update.message.reply_text(
-            "Неправильно… Попробуешь ещё раз?",
-            reply_markup=MAIN_KEYBOARD,
-        )
-        logging.info("Правильный ответ: %s", normalized_correct_answer)
+        return ConversationHandler.END
+
+    await update.message.reply_text(
+        "Неправильно… Попробуешь ещё раз?",
+        reply_markup=MAIN_KEYBOARD,
+    )
+    logging.info("Правильный ответ: %s", normalized_correct_answer)
+    return QuizState.ANSWERING
 
 
 async def post_shutdown(application: Application) -> None:
@@ -104,9 +109,17 @@ def main() -> None:
     application.bot_data["redis"] = redis_client
     application.bot_data["quiz"] = load_quiz()
 
+    conversation_handler = ConversationHandler(
+        entry_points=[MessageHandler(filters.Regex("^Новый вопрос$"), handle_new_question_request)],
+        states={
+            QuizState.ANSWERING: [MessageHandler(filters.TEXT & ~filters.COMMAND, handle_solution_attempt)],
+        },
+        fallbacks=[],
+    )
+
     application.add_handler(CommandHandler("start", start))
     application.add_handler(CommandHandler("current", current))
-    application.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_message))
+    application.add_handler(conversation_handler)
 
     application.run_polling()
 
