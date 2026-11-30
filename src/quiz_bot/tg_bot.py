@@ -43,7 +43,7 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> QuizState
     await update.message.reply_text(f"Привет, {user.first_name}! Я бот для викторин.", reply_markup=MAIN_KEYBOARD)
 
 
-async def handle_new_question_request(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+async def send_new_question(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     quiz = context.application.bot_data["quiz"]
     redis_client = context.application.bot_data["redis"]
     
@@ -54,6 +54,10 @@ async def handle_new_question_request(update: Update, context: ContextTypes.DEFA
 
     await update.message.reply_text(question, reply_markup=MAIN_KEYBOARD)
     return QuizState.ANSWERING
+
+
+async def handle_new_question_request(update: Update, context: ContextTypes.DEFAULT_TYPE) -> QuizState:
+    return await send_new_question(update, context)
 
 
 async def handle_solution_attempt(update: Update, context: ContextTypes.DEFAULT_TYPE) -> QuizState:
@@ -74,6 +78,15 @@ async def handle_solution_attempt(update: Update, context: ContextTypes.DEFAULT_
     )
     logging.info("Правильный ответ: %s", normalized_correct_answer)
     return QuizState.ANSWERING
+
+
+async def handle_give_up(update: Update, context: ContextTypes.DEFAULT_TYPE) -> QuizState:
+    correct_answer = context.user_data.pop("current_answer", None)
+    if correct_answer is not None:
+        await update.message.reply_text(f"Правильный ответ: {correct_answer}")
+        await update.message.reply_text("Следующий вопрос...")
+    
+    return await send_new_question(update, context)
 
 
 async def post_shutdown(application: Application) -> None:
@@ -112,7 +125,10 @@ def main() -> None:
     conversation_handler = ConversationHandler(
         entry_points=[MessageHandler(filters.Regex("^Новый вопрос$"), handle_new_question_request)],
         states={
-            QuizState.ANSWERING: [MessageHandler(filters.TEXT & ~filters.COMMAND, handle_solution_attempt)],
+            QuizState.ANSWERING: [
+                MessageHandler(filters.Regex("^Сдаться$"), handle_give_up),
+                MessageHandler(filters.TEXT & ~filters.COMMAND, handle_solution_attempt),
+            ],
         },
         fallbacks=[],
     )
