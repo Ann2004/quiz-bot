@@ -142,3 +142,4 @@ cython_debug/
 *.json
 
 test.py
+1vs1200.txt
