@@ -18,6 +18,8 @@ import redis.asyncio as redis
 
 from quiz_bot.quiz_loader import load_quiz
 
+logger = logging.getLogger(__name__)
+
 MAIN_KEYBOARD = ReplyKeyboardMarkup(
     [
         ["Новый вопрос", "Сдаться"],
@@ -38,7 +40,7 @@ def normalize(text: str) -> str:
     return " ".join(text.split())
 
 
-async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> QuizState:
+async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user = update.effective_user
     await update.message.reply_text(f"Привет, {user.first_name}! Я бот для викторин.", reply_markup=MAIN_KEYBOARD)
 
@@ -56,11 +58,11 @@ async def send_new_question(update: Update, context: ContextTypes.DEFAULT_TYPE) 
     return QuizState.ANSWERING
 
 
-async def handle_new_question_request(update: Update, context: ContextTypes.DEFAULT_TYPE) -> QuizState:
+async def handle_new_question_request(update: Update, context: ContextTypes.DEFAULT_TYPE):
     return await send_new_question(update, context)
 
 
-async def handle_solution_attempt(update: Update, context: ContextTypes.DEFAULT_TYPE) -> QuizState:
+async def handle_solution_attempt(update: Update, context: ContextTypes.DEFAULT_TYPE):
     correct_answer = context.user_data["current_answer"]
     normalized_correct_answer = normalize(correct_answer)
 
@@ -76,11 +78,11 @@ async def handle_solution_attempt(update: Update, context: ContextTypes.DEFAULT_
         "Неправильно… Попробуешь ещё раз?",
         reply_markup=MAIN_KEYBOARD,
     )
-    logging.info("Правильный ответ: %s", normalized_correct_answer)
+    logger.info("Правильный ответ: %s", normalized_correct_answer)
     return QuizState.ANSWERING
 
 
-async def handle_give_up(update: Update, context: ContextTypes.DEFAULT_TYPE) -> QuizState:
+async def handle_give_up(update: Update, context: ContextTypes.DEFAULT_TYPE):
     correct_answer = context.user_data.pop("current_answer", None)
     if correct_answer is not None:
         await update.message.reply_text(f"Правильный ответ: {correct_answer}")
@@ -89,22 +91,11 @@ async def handle_give_up(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
     return await send_new_question(update, context)
 
 
-async def post_shutdown(application: Application) -> None:
+async def post_shutdown(application: Application):
     await application.bot_data["redis"].aclose()
 
 
-async def current(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    """Получить вопрос, сохранённый в Redis для текущего пользователя."""
-    redis_client = context.application.bot_data["redis"]
-    question = await redis_client.get(f"user:{update.effective_user.id}:question")
-
-    if question is None:
-        logging.info("[user %s] вопроса в БД нет", update.effective_user.id)
-    else:
-        logging.info("[user %s] вопрос: %s", update.effective_user.id, question)
-
-
-def main() -> None:
+def main():
     load_dotenv()
     tg_token = os.environ['TG_TOKEN']
     redis_url = os.environ["REDIS_URL"]
@@ -134,10 +125,13 @@ def main() -> None:
     )
 
     application.add_handler(CommandHandler("start", start))
-    application.add_handler(CommandHandler("current", current))
     application.add_handler(conversation_handler)
 
-    application.run_polling()
+    try:
+        application.run_polling()
+    except Exception:
+        logger.exception("TG-бот упал с ошибкой")
+        raise
 
 
 if __name__ == '__main__':
