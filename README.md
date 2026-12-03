@@ -45,7 +45,7 @@ python src/quiz_bot/tg_bot.py
 
 Пример бота в Телеграм - [@historyQuizz_dvmnBot](https://t.me/historyQuizz_dvmnBot)
 
-![ТГ-бот](demo_assets/tg_bot.gif)
+![ТГ-бот](screenshots/tg_bot.png)
 
 ### ВК бот
 Запустите скрипт из командной строки:
@@ -55,4 +55,4 @@ python src/quiz_bot/vk_bot.py
 
 Пример бота в ВК - https://vk.ru/club242101970
 
-![ВК-бот](demo_assets/vk_bot.png)
+![ВК-бот](screenshots/vk_bot.png)
