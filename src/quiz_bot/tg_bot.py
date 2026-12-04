@@ -1,8 +1,8 @@
 import enum
 import logging
 import os
+from pathlib import Path
 import random
-import re
 
 from dotenv import load_dotenv
 from telegram import Update, ReplyKeyboardMarkup
@@ -16,6 +16,7 @@ from telegram.ext import (
 )
 import redis.asyncio as redis
 
+from quiz_bot.text_normalization import normalize
 from quiz_bot.quiz_loader import load_quiz
 
 logger = logging.getLogger(__name__)
@@ -33,13 +34,6 @@ class QuizState(enum.Enum):
     ANSWERING = enum.auto()
 
 
-def normalize(text: str) -> str:
-    text = re.sub(r"\([^)]*\)", " ", text)
-    text = text.split(".", 1)[0]
-    text = re.sub(r"[^\w\s]", " ", text)
-    return " ".join(text.split())
-
-
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user = update.effective_user
     await update.message.reply_text(f"Привет, {user.first_name}! Я бот для викторин.", reply_markup=MAIN_KEYBOARD)
@@ -52,7 +46,7 @@ async def send_new_question(update: Update, context: ContextTypes.DEFAULT_TYPE) 
     question = random.choice(list(quiz))
     context.user_data["current_answer"] = quiz[question]
 
-    await redis_client.set(f"user:{update.effective_user.id}:question", question)
+    await redis_client.set(f"user:tg-{update.effective_user.id}:question", question)
 
     await update.message.reply_text(question, reply_markup=MAIN_KEYBOARD)
     return QuizState.ANSWERING
@@ -99,6 +93,7 @@ def main():
     load_dotenv()
     tg_token = os.environ['TG_TOKEN']
     redis_url = os.environ["REDIS_URL"]
+    quiz_file_path = os.environ.get("QUIZ_FILE_PATH", next(Path("quiz_questions").glob("*.txt")))
 
     logging.basicConfig(
         format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
@@ -111,7 +106,7 @@ def main():
     redis_client = redis.from_url(redis_url, decode_responses=True)
 
     application.bot_data["redis"] = redis_client
-    application.bot_data["quiz"] = load_quiz()
+    application.bot_data["quiz"] = load_quiz(quiz_file_path)
 
     conversation_handler = ConversationHandler(
         entry_points=[MessageHandler(filters.Regex("^Новый вопрос$"), handle_new_question_request)],

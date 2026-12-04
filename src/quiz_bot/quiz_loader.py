@@ -1,10 +1,8 @@
 import re
-from pathlib import Path
 
 
-def load_quiz() -> dict[str, str]:
-    path = next(Path("quiz_questions").glob("*.txt"))
-    with open(path, "r", encoding="KOI8-R") as quiz_file:
+def load_quiz(file_path) -> dict[str, str]:
+    with open(file_path, "r", encoding="KOI8-R") as quiz_file:
         quiz_contents = quiz_file.read()
 
     quiz_blocks = quiz_contents.split("\n\n\n")
